@@ -27,11 +27,15 @@ Post-quantum end-to-end encryption (E2EE) for Git repositories — preventing Gi
 
 ## Quick Start
 
-### 1. Build the CLI
+### 1. Install Pre-Compiled Binary (No Rust Required)
 ```bash
-cargo build --release -p secret-git-cli
-# Binary: target/release/secret-git
+# Linux & macOS (SHA-256 verified)
+curl -fsSL https://raw.githubusercontent.com/vincentbockaert/secret-git/main/scripts/install.sh | bash
+
+# Windows (PowerShell, SHA-256 verified)
+irm https://raw.githubusercontent.com/vincentbockaert/secret-git/main/scripts/install.ps1 | iex
 ```
+Pre-built `.deb` packages, macOS Universal tarballs, static Linux `musl` tarballs, Windows `.zip`s, Homebrew `secret-git.rb`, and ready-to-load Chrome (`.zip`) / Firefox (`.xpi`) extensions are also on [GitHub Releases](https://github.com/vincentbockaert/secret-git/releases). See [docs/INSTALL.md](docs/INSTALL.md) for all options and SLSA verification.
 
 ### 2. Generate Your Post-Quantum Identity
 ```bash

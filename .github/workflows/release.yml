@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - 'v*.*.*'
+  workflow_dispatch:
 
 permissions: {}
 
@@ -12,8 +13,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build-cli:
-    name: Build CLI (${{ matrix.target }})
+  build-linux:
+    name: Build Linux (${{ matrix.target }} + .deb)
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     permissions:
@@ -23,76 +24,154 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-            archive: tar.gz
-            bin: secret-git
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            archive: tar.gz
-            bin: secret-git
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-            archive: zip
-            bin: secret-git.exe
+            target: x86_64-unknown-linux-musl
+            deb_arch: amd64
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            deb_arch: arm64
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Ensure target installed
-        env:
-          TARGET: ${{ matrix.target }}
-        run: rustup target add "$TARGET"
-
-      - name: Build release binary
-        env:
-          TARGET: ${{ matrix.target }}
-        run: cargo build --release --locked -p secret-git-cli --target "$TARGET"
-
-      - name: Package Unix archive (with LICENSE & THIRD_PARTY_LICENSES.txt)
-        if: matrix.archive == 'tar.gz'
-        env:
-          TARGET: ${{ matrix.target }}
-          BIN: ${{ matrix.bin }}
+      - name: Install musl-tools for static linking
         run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools
+
+      - name: Build static musl release binary
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          rustup target add "$TARGET"
+          cargo build --release --locked -p secret-git-cli --target "$TARGET"
+
+      - name: Package .tar.gz and .deb (with LICENSE & THIRD_PARTY_LICENSES.txt)
+        env:
+          TARGET: ${{ matrix.target }}
+          DEB_ARCH: ${{ matrix.deb_arch }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          PKG_VER="0.1.0"
+          if [ "$EVENT_NAME" = "push" ]; then
+            PKG_VER="${REF_NAME#v}"
+          fi
           mkdir -p dist
-          cp "target/${TARGET}/release/${BIN}" "dist/${BIN}"
+          cp "target/${TARGET}/release/secret-git" dist/secret-git
           cp LICENSE README.md docs/INSTALL.md dist/
           python3 scripts/generate_licenses.py --target cli --output dist/THIRD_PARTY_LICENSES.txt
           tar -C dist -czf "secret-git-${TARGET}.tar.gz" .
           cp dist/THIRD_PARTY_LICENSES.txt THIRD_PARTY_LICENSES-cli.txt
+          python3 scripts/package_release.py build-deb \
+            --version "$PKG_VER" \
+            --arch "$DEB_ARCH" \
+            --binary dist/secret-git \
+            --license LICENSE \
+            --third-party dist/THIRD_PARTY_LICENSES.txt \
+            --output "secret-git_${PKG_VER}_${DEB_ARCH}.deb"
 
-      - name: Package Windows archive (with LICENSE & THIRD_PARTY_LICENSES.txt)
-        if: matrix.archive == 'zip'
-        shell: pwsh
-        env:
-          TARGET: ${{ matrix.target }}
-          BIN: ${{ matrix.bin }}
-        run: |
-          New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item "target\$env:TARGET\release\$env:BIN" "dist\$env:BIN"
-          Copy-Item LICENSE, README.md, docs\INSTALL.md dist\
-          python scripts/generate_licenses.py --target cli --output dist\THIRD_PARTY_LICENSES.txt
-          Compress-Archive -Path dist\* -DestinationPath "secret-git-$env:TARGET.zip"
-
-      - name: Upload CLI release artifact
+      - name: Upload Linux tar.gz and .deb artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: cli-${{ matrix.target }}
-          path: secret-git-${{ matrix.target }}.${{ matrix.archive }}
+          name: linux-${{ matrix.deb_arch }}
+          path: |
+            secret-git-${{ matrix.target }}.tar.gz
+            secret-git_*_${{ matrix.deb_arch }}.deb
           if-no-files-found: error
 
       - name: Upload standalone CLI third-party licenses notice
-        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        if: matrix.deb_arch == 'amd64'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: licenses-cli
           path: THIRD_PARTY_LICENSES-cli.txt
           if-no-files-found: error
 
+  build-macos:
+    name: Build macOS Universal (arm64 + x86_64)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build Apple Silicon and Intel binaries and combine with lipo
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          cargo build --release --locked -p secret-git-cli --target aarch64-apple-darwin
+          cargo build --release --locked -p secret-git-cli --target x86_64-apple-darwin
+          mkdir -p dist
+          lipo -create \
+            target/aarch64-apple-darwin/release/secret-git \
+            target/x86_64-apple-darwin/release/secret-git \
+            -output dist/secret-git
+          chmod +x dist/secret-git
+          lipo -info dist/secret-git
+
+      - name: Package macOS Universal .tar.gz
+        run: |
+          cp LICENSE README.md docs/INSTALL.md dist/
+          python3 scripts/generate_licenses.py --target cli --output dist/THIRD_PARTY_LICENSES.txt
+          tar -C dist -czf secret-git-universal-apple-darwin.tar.gz .
+
+      - name: Upload macOS Universal artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-universal
+          path: secret-git-universal-apple-darwin.tar.gz
+          if-no-files-found: error
+
+  build-windows:
+    name: Build Windows (${{ matrix.target }})
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - x86_64-pc-windows-msvc
+          - aarch64-pc-windows-msvc
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build Windows release binary
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          rustup target add "$TARGET"
+          cargo build --release --locked -p secret-git-cli --target "$TARGET"
+
+      - name: Package Windows .zip (with LICENSE & THIRD_PARTY_LICENSES.txt)
+        shell: pwsh
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item "target\$env:TARGET\release\secret-git.exe" "dist\secret-git.exe"
+          Copy-Item LICENSE, README.md, docs\INSTALL.md dist\
+          python scripts/generate_licenses.py --target cli --output dist\THIRD_PARTY_LICENSES.txt
+          Compress-Archive -Path dist\* -DestinationPath "secret-git-$env:TARGET.zip"
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-${{ matrix.target }}
+          path: secret-git-${{ matrix.target }}.zip
+          if-no-files-found: error
+
   build-extension:
-    name: Build MV3 Extension (with WASM)
+    name: Build MV3 Extension (Chrome .zip + Firefox .xpi)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -108,49 +187,61 @@ jobs:
           WB_VER="$(cargo metadata --format-version 1 --locked | python3 -c "import json,sys; print(next(p['version'] for p in json.load(sys.stdin)['packages'] if p['name']=='wasm-bindgen'))")"
           cargo install --locked wasm-bindgen-cli --version "$WB_VER"
 
-      - name: Build WASM module, bundle licenses, and package MV3 extension
+      - name: Build WASM module, bundle licenses, and package Chrome .zip + Firefox .xpi
         run: |
           (cd browser-extension && npm ci --ignore-scripts && npm run build:wasm && npm run typecheck && npm test && npm run build)
           cp LICENSE browser-extension/dist/LICENSE
           python3 scripts/generate_licenses.py --target extension --output browser-extension/dist/THIRD_PARTY_LICENSES.txt
           cp browser-extension/dist/THIRD_PARTY_LICENSES.txt THIRD_PARTY_LICENSES-extension.txt
-          (cd browser-extension/dist && zip -qr ../../secret-git-extension-mv3.zip .)
+          (cd browser-extension/dist && zip -qr ../../secret-git-extension-chrome-mv3.zip .)
+          cp secret-git-extension-chrome-mv3.zip secret-git-extension-firefox-mv3.xpi
 
-      - name: Upload MV3 extension artifact and license notice
+      - name: Upload MV3 extension artifacts and license notice
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: extension-mv3
           path: |
-            secret-git-extension-mv3.zip
+            secret-git-extension-chrome-mv3.zip
+            secret-git-extension-firefox-mv3.xpi
             THIRD_PARTY_LICENSES-extension.txt
           if-no-files-found: error
 
   publish:
     name: Attest & Publish GitHub Release
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    needs: [build-cli, build-extension]
+    needs: [build-linux, build-macos, build-windows, build-extension]
     permissions:
       contents: write # Create GitHub Release and upload release assets
       id-token: write # Mint OIDC token for SLSA build provenance attestation
       attestations: write # Publish SLSA build provenance attestations
     steps:
+      - name: Checkout repository (for Homebrew formula generator)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - name: Download all release artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: release-assets
           merge-multiple: true
 
-      - name: Generate SHA-256 checksums
-        working-directory: release-assets
+      - name: Generate SHA-256 checksums and Homebrew Formula
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          sha256sum secret-git-* > SHA256SUMS.txt
-          cat SHA256SUMS.txt
+          (cd release-assets && sha256sum secret-git* > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          python3 scripts/package_release.py render-homebrew \
+            --tag "$RELEASE_TAG" \
+            --checksums release-assets/SHA256SUMS.txt \
+            --output release-assets/secret-git.rb
 
       - name: Generate SLSA build provenance attestations
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: 'release-assets/secret-git-*'
+          subject-path: 'release-assets/secret-git*'
 
       - name: Publish GitHub Release via gh CLI
         env:

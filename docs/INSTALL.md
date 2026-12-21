@@ -1,74 +1,72 @@
 # Installation Guide
 
-`secret-git` is a pure-Rust workspace (no OpenSSL, `libgit2`, or `liboqs` C dependencies), producing a single native binary for Linux, macOS, and Windows plus a shared WebAssembly (WASM) module for Chrome and Firefox.
+No Rust or Node.js toolchain is required for end users — pre-compiled static binaries, `.deb` packages, Homebrew formulas, and ready-to-load browser extensions are published on [GitHub Releases](https://github.com/vincentbockaert/secret-git/releases) with SHA-256 checksums and SLSA build provenance attestations.
 
 ---
 
-## Prerequisites
+## 1. Quick Install (Pre-Compiled Binaries — No Compiler Needed)
 
-| Component | Requirement |
-| :--- | :--- |
-| **Git** | Git >= 2.11 (supports long-running `filter-process` protocol) |
-| **Rust** (to build CLI/WASM) | Rust >= 1.88 (`rustup` recommended) |
-| **Node.js & `wasm-bindgen-cli`** *(optional, browser extension only)* | Node.js >= 20, `wasm-bindgen-cli` (matching `Cargo.lock`), `rustup target add wasm32-unknown-unknown` |
+### Linux & macOS (Checksum-Verified Installer)
 
----
-
-## 1. Install the `secret-git` CLI
-
-### Option A: Install directly into Cargo's bin directory (Linux / macOS / Windows)
+Automatically detects your OS & CPU (`x86_64` / `arm64`), downloads the static `musl` Linux binary or macOS Universal binary, verifies its SHA-256 against `SHA256SUMS.txt`, and installs to `~/.local/bin/secret-git`:
 
 ```bash
-git clone https://github.com/vincentbockaert/secret-git.git
-cd secret-git
-cargo install --path crates/secret-git-cli
+curl -fsSL https://raw.githubusercontent.com/vincentbockaert/secret-git/main/scripts/install.sh | bash
 ```
 
-Verify installation:
-```bash
-secret-git --version
+### Windows (PowerShell — Checksum-Verified Installer)
+
+```powershell
+irm https://raw.githubusercontent.com/vincentbockaert/secret-git/main/scripts/install.ps1 | iex
 ```
 
-### Option B: Build a standalone release binary
+### Debian / Ubuntu (`.deb` Package)
+
+Download `secret-git_<version>_amd64.deb` (or `_arm64.deb`) from [GitHub Releases](https://github.com/vincentbockaert/secret-git/releases) and install:
 
 ```bash
-cargo build --release -p secret-git-cli
+sudo apt install ./secret-git_*_amd64.deb
 ```
 
-Move the single static binary onto your `PATH`:
+### Homebrew (macOS & Linux)
 
-- **Linux / macOS**:
-  ```bash
-  sudo install -m 0755 target/release/secret-git /usr/local/bin/secret-git
-  ```
-- **Windows (PowerShell)**:
-  ```powershell
-  New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\secret-git" | Out-Null
-  Copy-Item target\release\secret-git.exe "$env:LOCALAPPDATA\secret-git\secret-git.exe"
-  # Add $env:LOCALAPPDATA\secret-git to your user PATH
-  ```
-
-### Cross-Compilation Targets
-
-Because `secret-git` uses 100% pure-Rust crypto (`libcrux-ml-kem`, `x25519-dalek`, `chacha20poly1305`, `blake3`, `argon2`, `sha3`), cross-compiling requires no C crypto libraries:
+Download `secret-git.rb` from the latest [GitHub Release](https://github.com/vincentbockaert/secret-git/releases):
 
 ```bash
-# Static Linux musl binary
-rustup target add x86_64-unknown-linux-musl
-cargo build --release -p secret-git-cli --target x86_64-unknown-linux-musl
+brew install --formula ./secret-git.rb
+```
 
-# Apple Silicon macOS
-rustup target add aarch64-apple-darwin
-cargo build --release -p secret-git-cli --target aarch64-apple-darwin
+### Verify Artifact Integrity & SLSA Provenance
 
-# Windows x86_64
-rustup target add x86_64-pc-windows-msvc
-cargo build --release -p secret-git-cli --target x86_64-pc-windows-msvc
+Every release artifact is covered by `SHA256SUMS.txt` and GitHub SLSA Build Provenance attestations:
+
+```bash
+sha256sum -c SHA256SUMS.txt --ignore-missing
+gh attestation verify secret-git-*.tar.gz --repo vincentbockaert/secret-git
 ```
 
 ---
 
-## 2. Generate Your Post-Quantum Identity
+## 2. Browser Extension (Pre-Built — No Node/WASM Build Needed)
+
+Download the pre-built MV3 extension (includes the compiled `secret-git-wasm` crypto module and `THIRD_PARTY_LICENSES.txt`) from [GitHub Releases](https://github.com/vincentbockaert/secret-git/releases):
+
+- **Chrome / Brave / Edge**:
+  1. Download and unzip `secret-git-extension-chrome-mv3.zip`.
+  2. Open `chrome://extensions`, enable **Developer mode**, click **Load unpacked**, and select the unzipped folder.
+- **Firefox**:
+  1. Download `secret-git-extension-firefox-mv3.xpi`.
+  2. Open `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on...** → select the `.xpi` file.
+
+### Unlock in the Browser
+1. Click the **secret-git** toolbar icon.
+2. Import your passphrase-protected `identity.json` file (created by `secret-git keygen`).
+3. Enter your passphrase and click **Unlock** (held only in `chrome.storage.session` / memory, wiped on lock or browser close).
+4. Reload any GitHub file or Pull Request (`/pull/<id>/files`) tab to view decrypted code and diffs locally.
+
+---
+
+## 3. Generate Your Post-Quantum Identity
 
 Run once per developer machine:
 
@@ -78,58 +76,15 @@ secret-git keygen
 
 This creates:
 - **Private identity** (`identity.json`, mode `0600`): 32-byte `X25519MLKEM768` (X-Wing) seed encrypted with Argon2id (64 MiB) + ChaCha20-Poly1305.
-  - Default location:
-    - Linux: `~/.config/secret-git/identity.json`
-    - macOS: `~/Library/Application Support/org.secret-git.secret-git/identity.json`
-    - Windows: `%APPDATA%\secret-git\secret-git\config\identity.json`
 - **Public key** (`identity.pub`): 1,216-byte `X25519MLKEM768` public key safe to share with teammates or commit to `.secret-git/pubkeys/`.
 
 > **Tip**: Override the identity path with `SECRET_GIT_IDENTITY=/path/to/identity.json` or `--identity`.
 
 ---
 
-## 3. Install the Browser Extension (Optional — On-the-Fly GitHub PR & File Decryption)
-
-The extension runs the exact same Rust crypto core compiled to WebAssembly inside your browser's MV3 service worker. No data or keys are ever sent to any third-party server.
-
-### Build the Extension & WASM Core
-
-```bash
-# 1. Ensure wasm32 target and wasm-bindgen-cli (matching Cargo.lock) are installed
-rustup target add wasm32-unknown-unknown
-WB_VER="$(cargo metadata --format-version 1 --locked | python3 -c "import json,sys; print(next(p['version'] for p in json.load(sys.stdin)['packages'] if p['name']=='wasm-bindgen'))")"
-cargo install --locked wasm-bindgen-cli --version "$WB_VER"
-
-# 2. Build the WASM crypto module and MV3 bundle
-cd browser-extension
-npm ci --ignore-scripts
-npm run build:wasm
-npm run build
-```
-
-This outputs the loadable extension to `browser-extension/dist/`.
-
-### Load in Chrome / Brave / Edge
-1. Open `chrome://extensions`.
-2. Enable **Developer mode** (top right).
-3. Click **Load unpacked** and select `browser-extension/dist/`.
-
-### Load in Firefox
-1. Open `about:debugging#/runtime/this-firefox`.
-2. Click **Load Temporary Add-on...** and select `browser-extension/dist/manifest.json`.
-
-### Unlock in the Browser
-1. Click the **secret-git** toolbar icon.
-2. Import your passphrase-protected `identity.json` file.
-3. Enter your passphrase and click **Unlock**.
-   - The decrypted seed is kept **only in `chrome.storage.session` / service-worker memory** and wiped immediately on **Lock** or browser close.
-4. Reload any GitHub file or Pull Request (`/pull/<id>/files`) tab to view decrypted code and diffs locally.
-
----
-
 ## 4. Optional CI Guardrail (Block Accidental Plaintext PRs)
 
-`secret-git init` and `secret-git unlock` automatically install a local `pre-push` hook. For defense-in-depth on GitHub Actions (in case a contributor pushes from a machine without `secret-git` installed), add `.github/workflows/secret-git-verify.yml`:
+`secret-git init` and `secret-git unlock` automatically install a local `pre-push` hook. For defense-in-depth on GitHub Actions, add `.github/workflows/secret-git-verify.yml`:
 
 ```yaml
 name: Verify E2EE Blobs
@@ -138,9 +93,34 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Verify all encrypted paths start with SGIT header
-        run: |
-          # Fails if any file matched by `filter=secret-git` lacks the SGIT\x00\x01 header
-          secret-git verify
+        run: secret-git verify
+```
+
+---
+
+## 5. Building from Source (Contributors)
+
+**Prerequisites**: Git >= 2.11, Rust >= 1.88 (`rustup`), and (for the extension) Node.js >= 20 + `wasm-bindgen-cli`.
+
+```bash
+git clone https://github.com/vincentbockaert/secret-git.git
+cd secret-git
+cargo install --path crates/secret-git-cli --locked
+```
+
+To build the browser extension from source:
+
+```bash
+rustup target add wasm32-unknown-unknown
+WB_VER="$(cargo metadata --format-version 1 --locked | python3 -c "import json,sys; print(next(p['version'] for p in json.load(sys.stdin)['packages'] if p['name']=='wasm-bindgen'))")"
+cargo install --locked wasm-bindgen-cli --version "$WB_VER"
+
+cd browser-extension
+npm ci --ignore-scripts
+npm run build:wasm
+npm run build
 ```
