@@ -2,7 +2,7 @@
 
 Post-quantum end-to-end encryption (E2EE) for Git repositories — preventing Git providers (GitHub, GitLab, Bitbucket, etc.), LLM scrapers, and remote storage breaches from reading your source code, while keeping your local working tree 100% plaintext for compilers, IDEs, and build tools.
 
-> **Docs:** [Installation Guide](docs/INSTALL.md) · [End-to-End Showcase](docs/SHOWCASE.md)
+> **Docs:** [Installation Guide](docs/INSTALL.md) · [Security & Cryptography](docs/SECURITY.md) · [End-to-End Showcase](docs/SHOWCASE.md)
 
 ## Cryptographic Wrapper Guarantee
 
