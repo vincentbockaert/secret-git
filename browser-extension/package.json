@@ -16,6 +16,6 @@
     "@types/chrome": "^0.0.312",
     "@types/diff": "^7.0.2",
     "esbuild": "^0.25.0",
-    "typescript": "^5.8.0"
+    "typescript": "^7.0.2"
   }
 }
