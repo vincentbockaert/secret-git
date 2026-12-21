@@ -1,0 +1,21 @@
+{
+  "name": "secret-git-extension",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:wasm": "cargo build -p secret-git-wasm --target wasm32-unknown-unknown --release --locked && wasm-bindgen --target web --out-dir pkg ../target/wasm32-unknown-unknown/release/secret_git_wasm.wasm",
+    "build": "node build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "diff": "^7.0.0"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.0.312",
+    "@types/diff": "^7.0.2",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.8.0"
+  }
+}

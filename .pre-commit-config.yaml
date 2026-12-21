@@ -1,0 +1,9 @@
+repos:
+  - repo: local
+    hooks:
+      - id: zizmor
+        name: zizmor (GitHub Actions security audit)
+        entry: zizmor --pedantic
+        language: system
+        files: '^\.github/(workflows/.*\.ya?ml|dependabot\.ya?ml)$'
+        pass_filenames: true

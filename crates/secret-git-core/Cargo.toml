@@ -1,0 +1,27 @@
+[package]
+name = "secret-git-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Post-quantum E2EE core library for secret-git (X25519MLKEM768 + STREAM ChaCha20-Poly1305)"
+
+[features]
+default = ["std"]
+std = ["blake3/std", "libcrux-ml-kem/std"]
+wasm = ["getrandom/js"]
+
+[dependencies]
+libcrux-ml-kem.workspace = true
+x25519-dalek.workspace = true
+chacha20poly1305.workspace = true
+blake3.workspace = true
+sha3.workspace = true
+argon2.workspace = true
+zeroize.workspace = true
+getrandom.workspace = true
+base64.workspace = true
+hex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+thiserror.workspace = true

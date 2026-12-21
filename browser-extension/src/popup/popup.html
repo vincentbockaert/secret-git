@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>secret-git</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="hdr">
+      <h1>secret-git</h1>
+      <span id="badge" class="badge badge-locked">LOCKED</span>
+    </header>
+
+    <p class="subtitle">X25519MLKEM768 + ChaCha20-Poly1305 (Local WASM)</p>
+
+    <section class="card">
+      <div id="fingerprint-row" class="meta">Identity: <strong>not loaded</strong></div>
+      <div id="repos-row" class="meta">Unlocked repos: <strong>0</strong></div>
+    </section>
+
+    <section id="import-section" class="card">
+      <label class="label" for="id-file">Import encrypted identity.json</label>
+      <input id="id-file" type="file" accept=".json,application/json" />
+    </section>
+
+    <section id="unlock-section" class="card">
+      <label class="label" for="passphrase">Unlock passphrase (held in session memory only)</label>
+      <input id="passphrase" type="password" placeholder="Enter passphrase" />
+      <div class="actions">
+        <button id="unlock-btn" class="btn btn-primary">Unlock</button>
+        <button id="lock-btn" class="btn btn-secondary">Lock</button>
+      </div>
+    </section>
+
+    <p id="message" class="msg"></p>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

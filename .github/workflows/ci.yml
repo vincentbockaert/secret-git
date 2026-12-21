@@ -1,0 +1,95 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: Rust (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify pinned Rust toolchain
+        run: rustc --version && cargo --version
+
+      - name: Check formatting
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo fmt --all -- --check
+
+      - name: Run clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Run tests
+        run: cargo test --workspace --locked
+
+      - name: Build WASM target
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo build -p secret-git-wasm --target wasm32-unknown-unknown --release --locked
+
+  extension:
+    name: Browser Extension (MV3)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: browser-extension
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install locked dependencies (no lifecycle scripts)
+        run: npm ci --ignore-scripts
+
+      - name: Typecheck, test, and build MV3 bundle
+        run: |
+          npm run typecheck
+          npm test
+          npm run build
+
+      - name: Audit third-party Rust & npm runtime licenses
+        working-directory: .
+        run: python3 scripts/generate_licenses.py --target all --check
+
+  workflow-pin-audit:
+    name: Verify Action SHA Pinning
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fail if any workflow uses an unpinned action or image tag
+        run: |
+          if grep -rnE '^\s*(-?\s*)?uses:\s*[^#]*@(v[^ ]*|[0-9]+(\.[0-9]+)*(-[^ ]*)?(\s|$)|main|master|latest)|^\s*image:\s*[^@#]*$|^\s*image:.*:latest\b' .github/workflows/; then
+            echo "ERROR: Unpinned GitHub Action or container image reference detected."
+            exit 1
+          fi
+          echo "All workflow references are immutably pinned."

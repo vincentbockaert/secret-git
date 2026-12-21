@@ -1,0 +1,25 @@
+[package]
+name = "secret-git-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "CLI & Git filter-process for secret-git post-quantum E2EE"
+
+[[bin]]
+name = "secret-git"
+path = "src/main.rs"
+
+[dependencies]
+secret-git-core = { path = "../secret-git-core" }
+clap = { version = "4", features = ["derive"] }
+anyhow = "1"
+directories = "6"
+rpassword = "7"
+serde.workspace = true
+serde_json.workspace = true
+zeroize.workspace = true
+base64.workspace = true
+hex.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

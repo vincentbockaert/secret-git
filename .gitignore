@@ -1,0 +1,9 @@
+/target
+**/*.rs.bk
+browser-extension/node_modules/
+browser-extension/dist/
+browser-extension/pkg/
+acceptance-tests/node_modules/
+acceptance-tests/test-results/
+acceptance-tests/playwright-report/
+.DS_Store

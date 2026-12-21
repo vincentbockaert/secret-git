@@ -1,0 +1,37 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/secret-git-core",
+    "crates/secret-git-cli",
+    "crates/secret-git-wasm",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/vincentbockaert/secret-git"
+
+[workspace.dependencies]
+# Trusted pure-Rust cryptographic primitives (no custom crypto, no C/OpenSSL FFI)
+libcrux-ml-kem = { version = "0.0.13", default-features = false, features = ["mlkem768"] }
+x25519-dalek = { version = "2", default-features = false, features = ["static_secrets", "zeroize"] }
+chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
+blake3 = { version = "1.8", default-features = false }
+sha3 = { version = "0.10", default-features = false }
+argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
+zeroize = { version = "1.8", features = ["derive"] }
+getrandom = { version = "0.2" }
+
+# Serialization & encoding
+base64 = "0.22"
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+thiserror = "2"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

@@ -1,0 +1,17 @@
+{
+  "name": "secret-git-acceptance-tests",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:acceptance": "playwright test",
+    "report": "playwright show-report",
+    "typecheck": "tsc --noEmit",
+    "setup:fixture": "node scripts/setup-fixture.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.52.0",
+    "@types/node": "^22.15.0",
+    "typescript": "^5.8.0"
+  }
+}

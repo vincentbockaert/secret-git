@@ -1,0 +1,163 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-cli:
+    name: Build CLI (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            archive: tar.gz
+            bin: secret-git
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            archive: tar.gz
+            bin: secret-git
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            archive: zip
+            bin: secret-git.exe
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Ensure target installed
+        env:
+          TARGET: ${{ matrix.target }}
+        run: rustup target add "$TARGET"
+
+      - name: Build release binary
+        env:
+          TARGET: ${{ matrix.target }}
+        run: cargo build --release --locked -p secret-git-cli --target "$TARGET"
+
+      - name: Package Unix archive (with LICENSE & THIRD_PARTY_LICENSES.txt)
+        if: matrix.archive == 'tar.gz'
+        env:
+          TARGET: ${{ matrix.target }}
+          BIN: ${{ matrix.bin }}
+        run: |
+          mkdir -p dist
+          cp "target/${TARGET}/release/${BIN}" "dist/${BIN}"
+          cp LICENSE README.md docs/INSTALL.md dist/
+          python3 scripts/generate_licenses.py --target cli --output dist/THIRD_PARTY_LICENSES.txt
+          tar -C dist -czf "secret-git-${TARGET}.tar.gz" .
+          cp dist/THIRD_PARTY_LICENSES.txt THIRD_PARTY_LICENSES-cli.txt
+
+      - name: Package Windows archive (with LICENSE & THIRD_PARTY_LICENSES.txt)
+        if: matrix.archive == 'zip'
+        shell: pwsh
+        env:
+          TARGET: ${{ matrix.target }}
+          BIN: ${{ matrix.bin }}
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item "target\$env:TARGET\release\$env:BIN" "dist\$env:BIN"
+          Copy-Item LICENSE, README.md, docs\INSTALL.md dist\
+          python scripts/generate_licenses.py --target cli --output dist\THIRD_PARTY_LICENSES.txt
+          Compress-Archive -Path dist\* -DestinationPath "secret-git-$env:TARGET.zip"
+
+      - name: Upload CLI release artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli-${{ matrix.target }}
+          path: secret-git-${{ matrix.target }}.${{ matrix.archive }}
+          if-no-files-found: error
+
+      - name: Upload standalone CLI third-party licenses notice
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: licenses-cli
+          path: THIRD_PARTY_LICENSES-cli.txt
+          if-no-files-found: error
+
+  build-extension:
+    name: Build MV3 Extension (with WASM)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install wasm-bindgen-cli matching Cargo.lock
+        run: |
+          WB_VER="$(cargo metadata --format-version 1 --locked | python3 -c "import json,sys; print(next(p['version'] for p in json.load(sys.stdin)['packages'] if p['name']=='wasm-bindgen'))")"
+          cargo install --locked wasm-bindgen-cli --version "$WB_VER"
+
+      - name: Build WASM module, bundle licenses, and package MV3 extension
+        run: |
+          (cd browser-extension && npm ci --ignore-scripts && npm run build:wasm && npm run typecheck && npm test && npm run build)
+          cp LICENSE browser-extension/dist/LICENSE
+          python3 scripts/generate_licenses.py --target extension --output browser-extension/dist/THIRD_PARTY_LICENSES.txt
+          cp browser-extension/dist/THIRD_PARTY_LICENSES.txt THIRD_PARTY_LICENSES-extension.txt
+          (cd browser-extension/dist && zip -qr ../../secret-git-extension-mv3.zip .)
+
+      - name: Upload MV3 extension artifact and license notice
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: extension-mv3
+          path: |
+            secret-git-extension-mv3.zip
+            THIRD_PARTY_LICENSES-extension.txt
+          if-no-files-found: error
+
+  publish:
+    name: Attest & Publish GitHub Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [build-cli, build-extension]
+    permissions:
+      contents: write # Create GitHub Release and upload release assets
+      id-token: write # Mint OIDC token for SLSA build provenance attestation
+      attestations: write # Publish SLSA build provenance attestations
+    steps:
+      - name: Download all release artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA-256 checksums
+        working-directory: release-assets
+        run: |
+          sha256sum secret-git-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Generate SLSA build provenance attestations
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: 'release-assets/secret-git-*'
+
+      - name: Publish GitHub Release via gh CLI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$RELEASE_TAG" release-assets/* \
+            --title "secret-git $RELEASE_TAG" \
+            --generate-notes \
+            --verify-tag

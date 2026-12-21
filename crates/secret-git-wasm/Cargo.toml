@@ -1,0 +1,16 @@
+[package]
+name = "secret-git-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "WebAssembly post-quantum decryption module for the secret-git browser extension"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+secret-git-core = { path = "../secret-git-core", default-features = false, features = ["wasm"] }
+wasm-bindgen = "0.2"
+base64.workspace = true
+serde.workspace = true
+serde_json.workspace = true

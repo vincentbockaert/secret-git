@@ -1,0 +1,42 @@
+{
+  "manifest_version": 3,
+  "name": "secret-git — E2EE PR & Code Viewer",
+  "version": "0.1.0",
+  "description": "Decrypts post-quantum (X25519MLKEM768 + ChaCha20-Poly1305) secret-git files and PR diffs locally in your browser via WebAssembly.",
+  "permissions": ["storage"],
+  "host_permissions": [
+    "https://github.com/*",
+    "https://raw.githubusercontent.com/*"
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "secret-git"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://github.com/*"],
+      "js": ["content.js"],
+      "css": ["content.css"],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["pkg/secret_git_wasm_bg.wasm"],
+      "matches": ["https://github.com/*"]
+    }
+  ],
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "secret-git@vincentbockaert.github.io",
+      "strict_min_version": "121.0"
+    }
+  }
+}
