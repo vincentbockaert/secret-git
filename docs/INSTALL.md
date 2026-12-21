@@ -57,6 +57,7 @@ Download the pre-built MV3 extension (includes the compiled `secret-git-wasm` cr
 - **Firefox**:
   1. Download `secret-git-extension-firefox-mv3.xpi`.
   2. Open `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on...** → select the `.xpi` file.
+     *(Note: Standard Release Firefox requires Mozilla AMO signing for permanent install via `about:addons`. For permanent local install without AMO signing, use Firefox Developer Edition / Nightly / ESR with `xpinstall.signatures.required = false` in `about:config`.)*
 
 ### Unlock in the Browser
 1. Click the **secret-git** toolbar icon.

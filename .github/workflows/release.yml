@@ -191,11 +191,13 @@ jobs:
       - name: Build WASM module, bundle licenses, and package Chrome .zip + Firefox .xpi
         run: |
           (cd browser-extension && npm ci --ignore-scripts && npm run build:wasm && npm run typecheck && npm test && npm run build)
-          cp LICENSE browser-extension/dist/LICENSE
-          python3 scripts/generate_licenses.py --target extension --output browser-extension/dist/THIRD_PARTY_LICENSES.txt
-          cp browser-extension/dist/THIRD_PARTY_LICENSES.txt THIRD_PARTY_LICENSES-extension.txt
+          python3 scripts/generate_licenses.py --target extension --output THIRD_PARTY_LICENSES-extension.txt
+          for dir in browser-extension/dist browser-extension/dist-firefox; do
+            cp LICENSE "$dir/LICENSE"
+            cp THIRD_PARTY_LICENSES-extension.txt "$dir/THIRD_PARTY_LICENSES.txt"
+          done
           (cd browser-extension/dist && zip -qr ../../secret-git-extension-chrome-mv3.zip .)
-          cp secret-git-extension-chrome-mv3.zip secret-git-extension-firefox-mv3.xpi
+          (cd browser-extension/dist-firefox && zip -qr ../../secret-git-extension-firefox-mv3.xpi .)
 
       - name: Upload MV3 extension artifacts and license notice
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

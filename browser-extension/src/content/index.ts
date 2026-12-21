@@ -21,12 +21,21 @@ function base64ToBytes(b64: string): Uint8Array {
   return out;
 }
 
-async function sendMessage<T>(msg: ExtensionMessage): Promise<T> {
-  const resp = (await chrome.runtime.sendMessage(msg)) as ExtensionResponse<T>;
-  if (!resp || !resp.ok) {
-    throw new Error(resp?.error ?? 'Background worker failed');
-  }
-  return resp.data;
+function sendMessage<T>(msg: ExtensionMessage): Promise<T> {
+  return new Promise((resolve, reject) => {
+    chrome.runtime.sendMessage(msg, (resp: ExtensionResponse<T> | undefined) => {
+      const lastErr = chrome.runtime.lastError;
+      if (lastErr) {
+        reject(new Error(lastErr.message ?? 'Extension messaging error'));
+        return;
+      }
+      if (!resp || !resp.ok) {
+        reject(new Error(resp?.error ?? 'Background worker failed'));
+        return;
+      }
+      resolve(resp.data);
+    });
+  });
 }
 
 const fetchRaw: FetchRawFn = async (url: string) => {

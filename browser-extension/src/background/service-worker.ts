@@ -11,12 +11,17 @@ import type {
   StatusResponse,
 } from '../shared/types';
 
+// Use `browser` (Promise-based in Firefox) when available, falling back to `chrome` (Promise-based in MV3 Chrome).
+const extApi: typeof chrome =
+  (globalThis as unknown as { browser?: typeof chrome }).browser ?? chrome;
+
 let wasmReady: Promise<void> | null = null;
+let memSessionIdentity: { fingerprint: string; secret: string } | null = null;
 const repoKeyrings = new Map<string, EpochKeyDto[]>();
 
 async function ensureWasm(): Promise<void> {
   if (!wasmReady) {
-    wasmReady = initWasm(chrome.runtime.getURL('pkg/secret_git_wasm_bg.wasm')).then(() => undefined);
+    wasmReady = initWasm(extApi.runtime.getURL('pkg/secret_git_wasm_bg.wasm')).then(() => undefined);
   }
   await wasmReady;
 }
@@ -51,18 +56,41 @@ function isAllowedGitHubRawUrl(rawUrl: string): boolean {
 }
 
 async function getSessionIdentity(): Promise<{ fingerprint: string; secret: string } | null> {
-  const res = await chrome.storage.session.get(['sgit_secret', 'sgit_fingerprint']);
-  if (typeof res.sgit_secret === 'string' && typeof res.sgit_fingerprint === 'string') {
-    return { fingerprint: res.sgit_fingerprint, secret: res.sgit_secret };
+  if (memSessionIdentity) {
+    return memSessionIdentity;
+  }
+  if (extApi.storage.session) {
+    const res = await extApi.storage.session.get(['sgit_secret', 'sgit_fingerprint']);
+    if (typeof res.sgit_secret === 'string' && typeof res.sgit_fingerprint === 'string') {
+      memSessionIdentity = { fingerprint: res.sgit_fingerprint, secret: res.sgit_secret };
+      return memSessionIdentity;
+    }
   }
   return null;
+}
+
+async function setSessionIdentity(identity: { fingerprint: string; secret: string }): Promise<void> {
+  memSessionIdentity = identity;
+  if (extApi.storage.session) {
+    await extApi.storage.session.set({
+      sgit_secret: identity.secret,
+      sgit_fingerprint: identity.fingerprint,
+    });
+  }
+}
+
+async function clearSessionIdentity(): Promise<void> {
+  memSessionIdentity = null;
+  if (extApi.storage.session) {
+    await extApi.storage.session.remove(['sgit_secret', 'sgit_fingerprint']);
+  }
 }
 
 async function handleMessage(msg: ExtensionMessage): Promise<ExtensionResponse> {
   try {
     switch (msg.type) {
       case 'GET_STATUS': {
-        const local = await chrome.storage.local.get('sgit_encrypted_identity');
+        const local = await extApi.storage.local.get('sgit_encrypted_identity');
         const session = await getSessionIdentity();
         const data: StatusResponse = {
           hasIdentity: typeof local.sgit_encrypted_identity === 'string',
@@ -75,14 +103,14 @@ async function handleMessage(msg: ExtensionMessage): Promise<ExtensionResponse> 
 
       case 'SAVE_IDENTITY': {
         JSON.parse(msg.encryptedIdentityJson);
-        await chrome.storage.local.set({
+        await extApi.storage.local.set({
           sgit_encrypted_identity: msg.encryptedIdentityJson,
         });
         return { ok: true, data: true };
       }
 
       case 'UNLOCK_IDENTITY': {
-        const local = await chrome.storage.local.get('sgit_encrypted_identity');
+        const local = await extApi.storage.local.get('sgit_encrypted_identity');
         if (typeof local.sgit_encrypted_identity !== 'string') {
           return { ok: false, error: 'No identity imported yet. Import identity.json first.' };
         }
@@ -91,16 +119,16 @@ async function handleMessage(msg: ExtensionMessage): Promise<ExtensionResponse> 
           unlock_identity(local.sgit_encrypted_identity, msg.passphrase),
         ) as { fingerprint: string; secret: string };
 
-        await chrome.storage.session.set({
-          sgit_secret: unlocked.secret,
-          sgit_fingerprint: unlocked.fingerprint,
+        await setSessionIdentity({
+          secret: unlocked.secret,
+          fingerprint: unlocked.fingerprint,
         });
         return { ok: true, data: { fingerprint: unlocked.fingerprint } };
       }
 
       case 'LOCK': {
         repoKeyrings.clear();
-        await chrome.storage.session.remove(['sgit_secret', 'sgit_fingerprint']);
+        await clearSessionIdentity();
         return { ok: true, data: true };
       }
 
@@ -170,7 +198,10 @@ async function handleMessage(msg: ExtensionMessage): Promise<ExtensionResponse> 
   }
 }
 
-chrome.runtime.onMessage.addListener((msg: ExtensionMessage, _sender, sendResponse) => {
+(globalThis as unknown as { __sgitHandleMessage?: typeof handleMessage }).__sgitHandleMessage =
+  handleMessage;
+
+extApi.runtime.onMessage.addListener((msg: ExtensionMessage, _sender, sendResponse) => {
   void handleMessage(msg).then(sendResponse);
   return true;
 });

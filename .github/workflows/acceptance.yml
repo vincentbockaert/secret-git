@@ -43,11 +43,11 @@ jobs:
           npm run build:wasm
           npm run build
 
-      - name: Install locked acceptance test dependencies and Chromium
+      - name: Install locked acceptance test dependencies and browsers (Chromium + Firefox)
         working-directory: acceptance-tests
         run: |
           npm ci --ignore-scripts
-          npx playwright install --with-deps chromium
+          npx playwright install --with-deps chromium firefox
 
       - name: Run live GitHub + Playwright MV3 acceptance suite
         working-directory: acceptance-tests

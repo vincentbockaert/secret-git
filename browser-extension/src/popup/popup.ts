@@ -9,12 +9,21 @@ const unlockBtn = document.getElementById('unlock-btn') as HTMLButtonElement;
 const lockBtn = document.getElementById('lock-btn') as HTMLButtonElement;
 const msgEl = document.getElementById('message') as HTMLParagraphElement;
 
-async function send<T>(msg: ExtensionMessage): Promise<T> {
-  const resp = (await chrome.runtime.sendMessage(msg)) as ExtensionResponse<T>;
-  if (!resp || !resp.ok) {
-    throw new Error(resp?.error ?? 'Extension communication failed');
-  }
-  return resp.data;
+function send<T>(msg: ExtensionMessage): Promise<T> {
+  return new Promise((resolve, reject) => {
+    chrome.runtime.sendMessage(msg, (resp: ExtensionResponse<T> | undefined) => {
+      const lastErr = chrome.runtime.lastError;
+      if (lastErr) {
+        reject(new Error(lastErr.message ?? 'Extension communication failed'));
+        return;
+      }
+      if (!resp || !resp.ok) {
+        reject(new Error(resp?.error ?? 'Extension communication failed'));
+        return;
+      }
+      resolve(resp.data);
+    });
+  });
 }
 
 async function refresh(): Promise<void> {
