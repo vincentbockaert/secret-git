@@ -18,7 +18,7 @@ libcrux-ml-kem = { version = "0.0.13", default-features = false, features = ["ml
 x25519-dalek = { version = "2", default-features = false, features = ["static_secrets", "zeroize"] }
 chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
 blake3 = { version = "1.8", default-features = false }
-sha3 = { version = "0.10", default-features = false }
+sha3 = { version = "0.12", default-features = false }
 argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
 zeroize = { version = "1.8", features = ["derive"] }
 getrandom = { version = "0.2" }
