@@ -1,5 +1,5 @@
 declare module '*secret_git_wasm.js' {
-  export default function init(): Promise<unknown>;
+  export default function init(module_or_path?: string | URL | Request | Response | BufferSource | WebAssembly.Module): Promise<unknown>;
   export function unlock_identity(encryptedJson: string, passphrase: string): string;
   export function unwrap_repo_key(secret: string, envelopeJson: string): string;
   export function is_encrypted_blob(bytes: Uint8Array): boolean;

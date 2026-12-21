@@ -146,11 +146,12 @@ jobs:
           persist-credentials: false
 
       - name: Build Windows release binary
+        shell: pwsh
         env:
           TARGET: ${{ matrix.target }}
         run: |
-          rustup target add "$TARGET"
-          cargo build --release --locked -p secret-git-cli --target "$TARGET"
+          rustup target add $env:TARGET
+          cargo build --release --locked -p secret-git-cli --target $env:TARGET
 
       - name: Package Windows .zip (with LICENSE & THIRD_PARTY_LICENSES.txt)
         shell: pwsh

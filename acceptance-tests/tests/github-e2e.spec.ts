@@ -12,9 +12,12 @@ const EXTENSION_DIST = path.resolve(process.cwd(), '..', 'browser-extension', 'd
 let ctx: AcceptanceRunContext | null = null;
 
 test.beforeAll(async () => {
-  if (!fs.existsSync(path.join(EXTENSION_DIST, 'manifest.json'))) {
+  if (
+    !fs.existsSync(path.join(EXTENSION_DIST, 'manifest.json')) ||
+    !fs.existsSync(path.join(EXTENSION_DIST, 'pkg', 'secret_git_wasm_bg.wasm'))
+  ) {
     throw new Error(
-      `MV3 extension not built at ${EXTENSION_DIST}. Run \`cd browser-extension && npm run build:wasm && npm run build\` first.`,
+      `MV3 extension (with WASM) not built at ${EXTENSION_DIST}. Run \`cd browser-extension && npm run build:wasm && npm run build\` first.`,
     );
   }
   ctx = await runLiveGitAcceptanceWorkflow();
