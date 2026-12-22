@@ -119,6 +119,7 @@ async function handleMessage(msg: ExtensionMessage): Promise<ExtensionResponse> 
           unlock_identity(local.sgit_encrypted_identity, msg.passphrase),
         ) as { fingerprint: string; secret: string };
 
+        repoKeyrings.clear();
         await setSessionIdentity({
           secret: unlocked.secret,
           fingerprint: unlocked.fingerprint,
