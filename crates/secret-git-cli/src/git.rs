@@ -91,8 +91,23 @@ pub fn unconfigure_filters(repo_root: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Refuse destructive worktree refreshes when tracked files have uncommitted edits unless `--force` is given.
+pub fn ensure_clean_tracked_worktree(repo_root: &Path, force: bool, action: &str) -> Result<()> {
+    if force {
+        return Ok(());
+    }
+    let dirty = git_stdout_trimmed(Some(repo_root), &["status", "--porcelain", "--untracked-files=no"])?;
+    if !dirty.is_empty() {
+        bail!(
+            "refusing to {action} with uncommitted changes to tracked files (commit/stash them first, or re-run with --force):\n{dirty}"
+        );
+    }
+    Ok(())
+}
+
 /// Force Git to re-smudge/re-checkout tracked files in the working tree.
-pub fn refresh_worktree(repo_root: &Path) -> Result<()> {
+pub fn refresh_worktree(repo_root: &Path, force: bool) -> Result<()> {
+    ensure_clean_tracked_worktree(repo_root, force, "refresh worktree")?;
     // Only re-checkout if HEAD exists (repo has at least one commit).
     if git_output(Some(repo_root), &["rev-parse", "--verify", "HEAD"]).is_ok() {
         // Clear cached index stat entries so Git re-runs smudge filters on all tracked files.
@@ -159,6 +174,41 @@ pub fn list_blobs(repo_root: &Path, staged: bool) -> Result<Vec<(String, String)
         };
         if let Some(oid) = oid {
             result.push((oid.to_string(), path.to_string()));
+        }
+    }
+    Ok(result)
+}
+
+/// List unique `(oid, path)` blob pairs reachable from all refs (branches, tags, HEAD).
+pub fn list_all_ref_blobs(repo_root: &Path) -> Result<Vec<(String, String)>> {
+    use std::collections::HashSet;
+
+    let commits = git_stdout_trimmed(Some(repo_root), &["rev-list", "--all"])?;
+    let mut seen = HashSet::new();
+    let mut result = Vec::new();
+    for commit in commits.lines() {
+        let c = commit.trim();
+        if c.is_empty() {
+            continue;
+        }
+        let stdout = git_stdout_trimmed(Some(repo_root), &["ls-tree", "-r", c])?;
+        for line in stdout.lines() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let Some((meta, path)) = line.split_once('\t') else {
+                continue;
+            };
+            let parts: Vec<&str> = meta.split_whitespace().collect();
+            if parts.get(1).copied() != Some("blob") {
+                continue;
+            }
+            if let Some(oid) = parts.get(2).copied() {
+                let pair = (oid.to_string(), path.to_string());
+                if seen.insert(pair.clone()) {
+                    result.push(pair);
+                }
+            }
         }
     }
     Ok(result)

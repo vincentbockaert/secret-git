@@ -13,13 +13,59 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-const DEFAULT_GITATTRIBUTES: &str = "\
-# Managed by secret-git — encrypt all repository files except Git/secret-git metadata
-* filter=secret-git diff=secret-git
-.gitattributes !filter !diff
-.gitignore !filter !diff
-.secret-git/** !filter !diff
-";
+const DEFAULT_GITATTRIBUTES_HEADER: &str =
+    "# Managed by secret-git — encrypt all repository files except Git/secret-git metadata";
+const DEFAULT_GITATTRIBUTES_RULES: &[&str] = &[
+    "* filter=secret-git diff=secret-git",
+    ".gitattributes !filter !diff",
+    ".gitignore !filter !diff",
+    ".gitmodules !filter !diff",
+    ".github/** !filter !diff",
+    ".secret-git/** !filter !diff",
+];
+
+fn ensure_gitattributes(path: &Path) -> Result<()> {
+    if !path.exists() {
+        let mut content = format!("{DEFAULT_GITATTRIBUTES_HEADER}\n");
+        for rule in DEFAULT_GITATTRIBUTES_RULES {
+            content.push_str(rule);
+            content.push('\n');
+        }
+        fs::write(path, content)?;
+        return Ok(());
+    }
+
+    let existing = fs::read_to_string(path)?;
+    let existing_lines: Vec<&str> = existing.lines().map(str::trim).collect();
+    let needs_header = !existing_lines.contains(&DEFAULT_GITATTRIBUTES_HEADER);
+    let missing: Vec<&str> = DEFAULT_GITATTRIBUTES_RULES
+        .iter()
+        .copied()
+        .filter(|rule| !existing_lines.contains(&rule.trim()))
+        .collect();
+
+    if missing.is_empty() {
+        return Ok(());
+    }
+
+    let mut updated = existing;
+    if !updated.is_empty() && !updated.ends_with('\n') {
+        updated.push('\n');
+    }
+    if !updated.is_empty() {
+        updated.push('\n');
+    }
+    if needs_header {
+        updated.push_str(DEFAULT_GITATTRIBUTES_HEADER);
+        updated.push('\n');
+    }
+    for rule in missing {
+        updated.push_str(rule);
+        updated.push('\n');
+    }
+    fs::write(path, updated)?;
+    Ok(())
+}
 
 #[derive(Parser)]
 #[command(
@@ -54,9 +100,16 @@ enum Commands {
         /// Path to encrypted identity JSON
         #[arg(short, long)]
         identity: Option<PathBuf>,
+        /// Discard uncommitted changes to tracked files when refreshing the working tree
+        #[arg(long)]
+        force: bool,
     },
     /// Lock this repository (wipe local session DEK and re-lock working tree)
-    Lock,
+    Lock {
+        /// Discard uncommitted changes to tracked files when re-locking the working tree
+        #[arg(long)]
+        force: bool,
+    },
     /// Authorize a teammate by their public key file (.pub) or sgit-pub-v1 string
     AddUser {
         /// Path to a .pub file or raw sgit-pub-v1:... string
@@ -76,6 +129,9 @@ enum Commands {
         /// Inspect staged index blobs instead of HEAD
         #[arg(long)]
         staged: bool,
+        /// Inspect every reachable commit across all branches and tags
+        #[arg(long, conflicts_with = "staged")]
+        all_refs: bool,
     },
     /// Internal: long-running Git filter-process server (invoked by Git)
     FilterProcess,
@@ -88,13 +144,13 @@ fn main() -> Result<()> {
     match cli.command {
         Commands::Keygen { output, pub_output } => cmd_keygen(output, pub_output),
         Commands::Init { identity } => cmd_init(identity),
-        Commands::Unlock { identity } => cmd_unlock(identity),
-        Commands::Lock => cmd_lock(),
+        Commands::Unlock { identity, force } => cmd_unlock(identity, force),
+        Commands::Lock { force } => cmd_lock(force),
         Commands::AddUser { pubkey } => cmd_add_user(&pubkey),
         Commands::ListUsers => cmd_list_users(),
         Commands::RevokeUser { fingerprint } => cmd_revoke_user(&fingerprint),
         Commands::Status => cmd_status(),
-        Commands::Verify { staged } => cmd_verify(staged),
+        Commands::Verify { staged, all_refs } => cmd_verify(staged, all_refs),
         Commands::FilterProcess => cmd_filter_process(),
         Commands::Textconv { file } => cmd_textconv(&file),
     }
@@ -170,11 +226,9 @@ fn cmd_init(identity_path: Option<PathBuf>) -> Result<()> {
         pub_id.to_public_string(),
     )?;
 
-    // Write or append .gitattributes
+    // Write or append missing secret-git rules to .gitattributes
     let gitattr_path = root.join(".gitattributes");
-    if !gitattr_path.exists() {
-        fs::write(&gitattr_path, DEFAULT_GITATTRIBUTES)?;
-    }
+    ensure_gitattributes(&gitattr_path)?;
 
     // Store unlocked keyring locally in .git/secret-git/
     let keyring = KeyRing::new(repo_key);
@@ -192,9 +246,10 @@ fn cmd_init(identity_path: Option<PathBuf>) -> Result<()> {
     Ok(())
 }
 
-fn cmd_unlock(identity_path: Option<PathBuf>) -> Result<()> {
+fn cmd_unlock(identity_path: Option<PathBuf>, force: bool) -> Result<()> {
     let root = git::repo_root()?;
     let gdir = git::git_dir()?;
+    git::ensure_clean_tracked_worktree(&root, force, "unlock")?;
     let sgit_dir = root.join(".secret-git");
     let config = RepoConfig::from_toml(
         &fs::read_to_string(sgit_dir.join("config.toml"))
@@ -247,7 +302,7 @@ fn cmd_unlock(identity_path: Option<PathBuf>) -> Result<()> {
     let bin = current_binary_cmd();
     git::configure_filters(&root, &bin)?;
     git::install_pre_push_hook(&gdir, &bin)?;
-    git::refresh_worktree(&root)?;
+    git::refresh_worktree(&root, force)?;
 
     println!(
         "Unlocked repository for identity {fp} (epochs: {:?}).",
@@ -256,12 +311,13 @@ fn cmd_unlock(identity_path: Option<PathBuf>) -> Result<()> {
     Ok(())
 }
 
-fn cmd_lock() -> Result<()> {
+fn cmd_lock(force: bool) -> Result<()> {
     let root = git::repo_root()?;
     let gdir = git::git_dir()?;
+    git::ensure_clean_tracked_worktree(&root, force, "lock")?;
     keystore::remove_repo_keyring(&gdir)?;
     git::unconfigure_filters(&root)?;
-    git::refresh_worktree(&root)?;
+    git::refresh_worktree(&root, force)?;
     println!("Locked repository (local DEK removed and working tree reset to ciphertext).");
     Ok(())
 }
@@ -397,17 +453,42 @@ fn cmd_status() -> Result<()> {
     Ok(())
 }
 
-fn cmd_verify(staged: bool) -> Result<()> {
+fn cmd_verify(staged: bool, all_refs: bool) -> Result<()> {
+    use std::collections::{HashMap, HashSet};
+
     let root = git::repo_root()?;
-    let blobs = git::list_blobs(&root, staged)?;
+    let blobs = if all_refs {
+        git::list_all_ref_blobs(&root)?
+    } else {
+        git::list_blobs(&root, staged)?
+    };
     let mut violations = Vec::new();
+    let mut seen_violations = HashSet::new();
+    let mut attr_cache: HashMap<String, bool> = HashMap::new();
+    let mut oid_cache: HashMap<String, bool> = HashMap::new();
 
     for (oid, path) in blobs {
-        if !git::is_path_encrypted(&root, &path)? {
+        let encrypted_path = match attr_cache.get(&path) {
+            Some(&cached) => cached,
+            None => {
+                let enc = git::is_path_encrypted(&root, &path)?;
+                attr_cache.insert(path.clone(), enc);
+                enc
+            }
+        };
+        if !encrypted_path {
             continue;
         }
-        let data = git::cat_blob(&root, &oid)?;
-        if !is_encrypted(&data) {
+        let ok = match oid_cache.get(&oid) {
+            Some(&cached) => cached,
+            None => {
+                let data = git::cat_blob(&root, &oid)?;
+                let enc = is_encrypted(&data);
+                oid_cache.insert(oid.clone(), enc);
+                enc
+            }
+        };
+        if !ok && seen_violations.insert(path.clone()) {
             violations.push(path);
         }
     }

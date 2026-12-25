@@ -200,3 +200,204 @@ fn e2e_alice_and_bob_encrypted_git_workflow() {
     let status = run_sgit(&alice_dir, &["status"], &[]);
     assert!(String::from_utf8_lossy(&status.stdout).contains("Active epoch : 1"));
 }
+
+#[test]
+fn init_appends_to_existing_gitattributes_and_excludes_github_and_gitmodules() {
+    let tmp = TempDir::new().unwrap();
+    let repo = tmp.path().join("repo");
+    let key = tmp.path().join("id.json");
+    let pubkey = tmp.path().join("id.pub");
+    fs::create_dir_all(&repo).unwrap();
+    run_git(&repo, &["init", "-b", "main"]);
+
+    fs::write(repo.join(".gitattributes"), "* text=auto eol=lf\n").unwrap();
+    fs::create_dir_all(repo.join(".github/workflows")).unwrap();
+    fs::write(repo.join(".github/workflows/ci.yml"), "name: CI\n").unwrap();
+    fs::write(repo.join(".gitmodules"), "[submodule \"t\"]\n\tpath = t\n").unwrap();
+    fs::write(repo.join("secret.txt"), "top-secret-payload\n").unwrap();
+
+    let kg = run_sgit(
+        &repo,
+        &[
+            "keygen",
+            "--output",
+            key.to_str().unwrap(),
+            "--pub-output",
+            pubkey.to_str().unwrap(),
+        ],
+        &[("SECRET_GIT_PASSPHRASE", "pw")],
+    );
+    assert!(kg.status.success());
+
+    let init = run_sgit(
+        &repo,
+        &["init", "--identity", key.to_str().unwrap()],
+        &[("SECRET_GIT_PASSPHRASE", "pw")],
+    );
+    assert!(
+        init.status.success(),
+        "init failed: {}",
+        String::from_utf8_lossy(&init.stderr)
+    );
+
+    let gitattr = fs::read_to_string(repo.join(".gitattributes")).unwrap();
+    assert!(gitattr.contains("* text=auto eol=lf"));
+    assert!(gitattr.contains("* filter=secret-git diff=secret-git"));
+    assert!(gitattr.contains(".github/** !filter !diff"));
+    assert!(gitattr.contains(".gitmodules !filter !diff"));
+
+    run_git(&repo, &["add", "."]);
+    run_git(&repo, &["commit", "-m", "initial"]);
+
+    let secret_blob = Command::new("git")
+        .current_dir(&repo)
+        .args(["show", "HEAD:secret.txt"])
+        .output()
+        .unwrap();
+    assert!(
+        is_encrypted(&secret_blob.stdout),
+        "secret.txt MUST be encrypted even when .gitattributes pre-existed"
+    );
+
+    let ci_blob = Command::new("git")
+        .current_dir(&repo)
+        .args(["show", "HEAD:.github/workflows/ci.yml"])
+        .output()
+        .unwrap();
+    assert!(
+        !is_encrypted(&ci_blob.stdout),
+        ".github/workflows/ci.yml MUST remain plaintext"
+    );
+
+    let gm_blob = Command::new("git")
+        .current_dir(&repo)
+        .args(["show", "HEAD:.gitmodules"])
+        .output()
+        .unwrap();
+    assert!(
+        !is_encrypted(&gm_blob.stdout),
+        ".gitmodules MUST remain plaintext"
+    );
+}
+
+#[test]
+fn unlock_and_lock_refuse_dirty_tracked_worktree_without_force() {
+    let tmp = TempDir::new().unwrap();
+    let repo = tmp.path().join("repo");
+    let key = tmp.path().join("id.json");
+    let pubkey = tmp.path().join("id.pub");
+    fs::create_dir_all(&repo).unwrap();
+    run_git(&repo, &["init", "-b", "main"]);
+
+    let kg = run_sgit(
+        &repo,
+        &[
+            "keygen",
+            "--output",
+            key.to_str().unwrap(),
+            "--pub-output",
+            pubkey.to_str().unwrap(),
+        ],
+        &[("SECRET_GIT_PASSPHRASE", "pw")],
+    );
+    assert!(kg.status.success());
+
+    assert!(run_sgit(
+        &repo,
+        &["init", "--identity", key.to_str().unwrap()],
+        &[("SECRET_GIT_PASSPHRASE", "pw")],
+    )
+    .status
+    .success());
+
+    fs::write(repo.join("notes.txt"), "committed\n").unwrap();
+    run_git(&repo, &["add", "."]);
+    run_git(&repo, &["commit", "-m", "initial"]);
+
+    // Make tracked edit dirty
+    fs::write(repo.join("notes.txt"), "uncommitted-work\n").unwrap();
+
+    let lock_out = run_sgit(&repo, &["lock"], &[]);
+    assert!(
+        !lock_out.status.success(),
+        "lock must refuse dirty tracked worktree"
+    );
+    assert_eq!(
+        fs::read_to_string(repo.join("notes.txt")).unwrap(),
+        "uncommitted-work\n"
+    );
+
+    let unlock_out = run_sgit(
+        &repo,
+        &["unlock", "--identity", key.to_str().unwrap()],
+        &[("SECRET_GIT_PASSPHRASE", "pw")],
+    );
+    assert!(
+        !unlock_out.status.success(),
+        "unlock must refuse dirty tracked worktree"
+    );
+    assert_eq!(
+        fs::read_to_string(repo.join("notes.txt")).unwrap(),
+        "uncommitted-work\n"
+    );
+
+    // Explicit --force proceeds
+    let lock_force = run_sgit(&repo, &["lock", "--force"], &[]);
+    assert!(
+        lock_force.status.success(),
+        "lock --force failed: {}",
+        String::from_utf8_lossy(&lock_force.stderr)
+    );
+}
+
+#[test]
+fn verify_all_refs_catches_unencrypted_blob_in_history_and_other_branch() {
+    let tmp = TempDir::new().unwrap();
+    let repo = tmp.path().join("repo");
+    let key = tmp.path().join("id.json");
+    let pubkey = tmp.path().join("id.pub");
+    fs::create_dir_all(&repo).unwrap();
+    run_git(&repo, &["init", "-b", "main"]);
+
+    // Pre-encryption plaintext commit in history
+    fs::write(repo.join("legacy.txt"), "plaintext-in-history\n").unwrap();
+    run_git(&repo, &["add", "."]);
+    run_git(&repo, &["commit", "-m", "legacy plaintext"]);
+
+    let kg = run_sgit(
+        &repo,
+        &[
+            "keygen",
+            "--output",
+            key.to_str().unwrap(),
+            "--pub-output",
+            pubkey.to_str().unwrap(),
+        ],
+        &[("SECRET_GIT_PASSPHRASE", "pw")],
+    );
+    assert!(kg.status.success());
+
+    assert!(run_sgit(
+        &repo,
+        &["init", "--identity", key.to_str().unwrap()],
+        &[("SECRET_GIT_PASSPHRASE", "pw")],
+    )
+    .status
+    .success());
+
+    // Re-normalize HEAD so HEAD itself IS fully encrypted
+    run_git(&repo, &["add", "--renormalize", "."]);
+    run_git(&repo, &["add", ".secret-git", ".gitattributes"]);
+    run_git(&repo, &["commit", "-m", "enable encryption on HEAD"]);
+
+    // Default verify checks HEAD and passes
+    assert!(run_sgit(&repo, &["verify"], &[]).status.success());
+
+    // --all-refs MUST catch the legacy plaintext commit
+    let all_refs = run_sgit(&repo, &["verify", "--all-refs"], &[]);
+    assert!(
+        !all_refs.status.success(),
+        "verify --all-refs must fail when history contains unencrypted blobs"
+    );
+    assert!(String::from_utf8_lossy(&all_refs.stderr).contains("legacy.txt"));
+}
