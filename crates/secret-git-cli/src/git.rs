@@ -179,11 +179,11 @@ pub fn list_blobs(repo_root: &Path, staged: bool) -> Result<Vec<(String, String)
     Ok(result)
 }
 
-/// List unique `(oid, path)` blob pairs reachable from all refs (branches, tags, HEAD).
+/// List unique `(oid, path)` blob pairs reachable from all local branches, tags, and HEAD.
 pub fn list_all_ref_blobs(repo_root: &Path) -> Result<Vec<(String, String)>> {
     use std::collections::HashSet;
 
-    let commits = git_stdout_trimmed(Some(repo_root), &["rev-list", "--all"])?;
+    let commits = git_stdout_trimmed(Some(repo_root), &["rev-list", "--branches", "--tags", "HEAD"])?;
     let mut seen = HashSet::new();
     let mut result = Vec::new();
     for commit in commits.lines() {

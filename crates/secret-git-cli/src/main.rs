@@ -2,6 +2,7 @@ mod filter;
 mod git;
 mod keystore;
 mod pktline;
+mod rewrite;
 
 use anyhow::{anyhow, bail, Context, Result};
 use clap::{Parser, Subcommand};
@@ -24,18 +25,16 @@ const DEFAULT_GITATTRIBUTES_RULES: &[&str] = &[
     ".secret-git/** !filter !diff",
 ];
 
-fn ensure_gitattributes(path: &Path) -> Result<()> {
-    if !path.exists() {
+fn render_gitattributes(existing: Option<&str>) -> String {
+    let Some(existing) = existing else {
         let mut content = format!("{DEFAULT_GITATTRIBUTES_HEADER}\n");
         for rule in DEFAULT_GITATTRIBUTES_RULES {
             content.push_str(rule);
             content.push('\n');
         }
-        fs::write(path, content)?;
-        return Ok(());
-    }
+        return content;
+    };
 
-    let existing = fs::read_to_string(path)?;
     let existing_lines: Vec<&str> = existing.lines().map(str::trim).collect();
     let needs_header = !existing_lines.contains(&DEFAULT_GITATTRIBUTES_HEADER);
     let missing: Vec<&str> = DEFAULT_GITATTRIBUTES_RULES
@@ -45,10 +44,10 @@ fn ensure_gitattributes(path: &Path) -> Result<()> {
         .collect();
 
     if missing.is_empty() {
-        return Ok(());
+        return existing.to_string();
     }
 
-    let mut updated = existing;
+    let mut updated = existing.to_string();
     if !updated.is_empty() && !updated.ends_with('\n') {
         updated.push('\n');
     }
@@ -63,7 +62,19 @@ fn ensure_gitattributes(path: &Path) -> Result<()> {
         updated.push_str(rule);
         updated.push('\n');
     }
-    fs::write(path, updated)?;
+    updated
+}
+
+fn ensure_gitattributes(path: &Path) -> Result<()> {
+    let existing = if path.exists() {
+        Some(fs::read_to_string(path)?)
+    } else {
+        None
+    };
+    let rendered = render_gitattributes(existing.as_deref());
+    if existing.as_deref() != Some(rendered.as_str()) {
+        fs::write(path, rendered)?;
+    }
     Ok(())
 }
 
@@ -133,6 +144,15 @@ enum Commands {
         #[arg(long, conflicts_with = "staged")]
         all_refs: bool,
     },
+    /// Retroactively encrypt full Git history (commits, branches, tags) using a public key only
+    EncryptHistory {
+        /// Path to a .pub file or raw sgit-pub-v1:... string
+        #[arg(short, long)]
+        pubkey: String,
+        /// Allow running even if tracked files have uncommitted edits
+        #[arg(long)]
+        force: bool,
+    },
     /// Internal: long-running Git filter-process server (invoked by Git)
     FilterProcess,
     /// Internal: Git diff textconv driver (invoked by Git)
@@ -151,6 +171,9 @@ fn main() -> Result<()> {
         Commands::RevokeUser { fingerprint } => cmd_revoke_user(&fingerprint),
         Commands::Status => cmd_status(),
         Commands::Verify { staged, all_refs } => cmd_verify(staged, all_refs),
+        Commands::EncryptHistory { pubkey, force } => {
+            rewrite::encrypt_history(&pubkey, force, render_gitattributes)
+        }
         Commands::FilterProcess => cmd_filter_process(),
         Commands::Textconv { file } => cmd_textconv(&file),
     }

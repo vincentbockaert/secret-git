@@ -401,3 +401,119 @@ fn verify_all_refs_catches_unencrypted_blob_in_history_and_other_branch() {
     );
     assert!(String::from_utf8_lossy(&all_refs.stderr).contains("legacy.txt"));
 }
+
+#[test]
+fn encrypt_history_with_pubkey_only_rewrites_all_commits_branches_and_tags() {
+    let tmp = TempDir::new().unwrap();
+    let repo = tmp.path().join("repo");
+    let key = tmp.path().join("alice.json");
+    let pubkey = tmp.path().join("alice.pub");
+    fs::create_dir_all(&repo).unwrap();
+    run_git(&repo, &["init", "-b", "main"]);
+
+    // Keygen (we will ONLY pass alice.pub to encrypt-history, never alice.json or passphrase!)
+    assert!(run_sgit(
+        &repo,
+        &[
+            "keygen",
+            "--output",
+            key.to_str().unwrap(),
+            "--pub-output",
+            pubkey.to_str().unwrap(),
+        ],
+        &[("SECRET_GIT_PASSPHRASE", "alice-pw")],
+    )
+    .status
+    .success());
+
+    // Build plaintext history: 2 commits on main, 1 branch, 1 tag, CI workflow, .gitmodules
+    fs::create_dir_all(repo.join(".github/workflows")).unwrap();
+    fs::write(repo.join(".github/workflows/ci.yml"), "name: CI\n").unwrap();
+    fs::write(repo.join(".gitmodules"), "[submodule \"t\"]\n\tpath = t\n").unwrap();
+    fs::write(repo.join("secret.txt"), "v1-secret-payload\n").unwrap();
+    run_git(&repo, &["add", "."]);
+    run_git(&repo, &["commit", "-m", "v1 plaintext"]);
+    run_git(&repo, &["tag", "v1"]);
+
+    run_git(&repo, &["checkout", "-b", "feature"]);
+    fs::write(repo.join("branch.txt"), "branch-secret-payload\n").unwrap();
+    run_git(&repo, &["add", "branch.txt"]);
+    run_git(&repo, &["commit", "-m", "feature plaintext"]);
+
+    run_git(&repo, &["checkout", "main"]);
+    fs::write(repo.join("secret.txt"), "v2-secret-payload\n").unwrap();
+    run_git(&repo, &["add", "secret.txt"]);
+    run_git(&repo, &["commit", "-m", "v2 plaintext"]);
+
+    // Rewrite full history using ONLY alice.pub (no passphrase env var!)
+    let rw = run_sgit(
+        &repo,
+        &["encrypt-history", "--pubkey", pubkey.to_str().unwrap()],
+        &[],
+    );
+    assert!(
+        rw.status.success(),
+        "encrypt-history failed: {}",
+        String::from_utf8_lossy(&rw.stderr)
+    );
+
+    // Every reachable commit across all branches & tags MUST pass verify --all-refs
+    let verify = run_sgit(&repo, &["verify", "--all-refs"], &[]);
+    assert!(
+        verify.status.success(),
+        "verify --all-refs failed: {}",
+        String::from_utf8_lossy(&verify.stderr)
+    );
+
+    // Raw blobs in git object store must contain NO plaintext on encrypted paths
+    for spec in ["main:secret.txt", "v1:secret.txt", "feature:branch.txt"] {
+        let blob = Command::new("git")
+            .current_dir(&repo)
+            .args(["show", spec])
+            .output()
+            .unwrap();
+        assert!(blob.status.success(), "git show {spec} failed");
+        assert!(is_encrypted(&blob.stdout), "{spec} must be encrypted");
+        let s = String::from_utf8_lossy(&blob.stdout);
+        assert!(!s.contains("secret-payload"), "{spec} leaked plaintext");
+    }
+
+    // CI workflow & .gitmodules must stay plaintext
+    for spec in ["main:.github/workflows/ci.yml", "main:.gitmodules", "v1:.github/workflows/ci.yml"] {
+        let blob = Command::new("git")
+            .current_dir(&repo)
+            .args(["show", spec])
+            .output()
+            .unwrap();
+        assert!(blob.status.success());
+        assert!(!is_encrypted(&blob.stdout), "{spec} must remain plaintext");
+    }
+
+    // Unlocking with alice.json must decrypt HEAD, v1, and feature byte-for-byte
+    let unlock = run_sgit(
+        &repo,
+        &["unlock", "--identity", key.to_str().unwrap()],
+        &[("SECRET_GIT_PASSPHRASE", "alice-pw")],
+    );
+    assert!(
+        unlock.status.success(),
+        "unlock failed: {}",
+        String::from_utf8_lossy(&unlock.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(repo.join("secret.txt")).unwrap(),
+        "v2-secret-payload\n"
+    );
+
+    run_git(&repo, &["checkout", "v1"]);
+    assert_eq!(
+        fs::read_to_string(repo.join("secret.txt")).unwrap(),
+        "v1-secret-payload\n"
+    );
+
+    run_git(&repo, &["checkout", "feature"]);
+    assert_eq!(
+        fs::read_to_string(repo.join("branch.txt")).unwrap(),
+        "branch-secret-payload\n"
+    );
+}
