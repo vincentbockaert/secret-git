@@ -16,7 +16,7 @@ repository = "https://github.com/vincentbockaert/secret-git"
 # Trusted pure-Rust cryptographic primitives (no custom crypto, no C/OpenSSL FFI)
 libcrux-ml-kem = { version = "0.0.13", default-features = false, features = ["mlkem768"] }
 x25519-dalek = { version = "2", default-features = false, features = ["static_secrets", "zeroize"] }
-chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
 blake3 = { version = "1.8", default-features = false }
 sha3 = { version = "0.10", default-features = false }
 argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
