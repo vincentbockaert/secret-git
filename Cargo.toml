@@ -24,7 +24,7 @@ zeroize = { version = "1.8", features = ["derive"] }
 getrandom = { version = "0.2" }
 
 # Serialization & encoding
-base64 = "0.22"
+base64 = "0.23"
 hex = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
